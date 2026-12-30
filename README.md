@@ -23,5 +23,4 @@ Chart.js, GitHub Pages
 - Find duplicate rows
 - Add a pie chart
 - Download the summary
-
-Built with AI assistance.
+- 
