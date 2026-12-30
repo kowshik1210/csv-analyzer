@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CSV Data Analyzer</title>
+<style>
+  /* Colors (light mode, then dark mode) */
+  :root { --bg:#f3f6f4; --panel:#ffffff; --text:#14261f; --muted:#52665d; --line:#cfdcd5; --accent:#0f766e; --on-accent:#ffffff; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme:dark; --bg:#0f1a17; --panel:#16241f; --text:#e4efe9; --muted:#9db3a9; --line:#2a3d35; --accent:#4fd1b5; --on-accent:#08201a; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:20px; font-family:system-ui,sans-serif; line-height:1.5; background:var(--bg); color:var(--text); }
+  main { max-width:760px; margin:auto; }
+  h1 { margin-bottom:4px; }
+  p { color:var(--muted); }
+  section { background:var(--panel); border-top:3px solid var(--accent); padding:16px; margin-bottom:20px; }
+  button, select, input { font:inherit; max-width:100%; }
+  button { background:var(--accent); color:var(--on-accent); border:0; border-radius:6px; padding:8px 14px; cursor:pointer; }
+  select { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px; }
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px; border:1px solid var(--line); white-space:nowrap; }
+  .chart { position:relative; height:320px; margin-top:12px; }
+  [hidden] { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>CSV Data Analyzer</h1>
+  <p>Upload a CSV file to get a quick summary. Your file stays in your browser.</p>
+
+  <section>
+    <input type="file" id="file" accept=".csv,text/csv" aria-label="Choose a CSV file">
+    <p>No file? <button id="sample">Try sample data</button></p>
+  </section>
+
+  <p id="message" role="status"></p>
+
+  <div id="results" hidden>
+    <section>
+      <h2>Summary</h2>
+      <p id="counts"></p>
+      <div class="scroll"><table id="table"></table></div>
+    </section>
+    <section>
+      <h2>Chart</h2>
+      <label>Column: <select id="column"></select></label>
+      <div class="chart"><canvas id="chart"></canvas></div>
+    </section>
+  </div>
+</main>
+
+<!-- Two free libraries: one reads CSV files, one draws charts -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+let rows = [];      // the data from the file
+let columns = [];   // the column names
+let chart = null;   // the chart on screen
+
+const $ = id => document.getElementById(id);
+
+// Is a cell empty?
+const isMissing = v => v === undefined || v === null || String(v).trim() === "";
+
+// All filled values of one column
+const valuesOf = col => rows.map(r => r[col]).filter(v => !isMissing(v));
+
+// A column is a number column if every filled value is a number
+const isNumeric = vals => vals.length > 0 && vals.every(v => Number.isFinite(Number(v)));
+
+// Smallest and largest number in a list
+const smallest = nums => nums.reduce((a, b) => Math.min(a, b));
+const largest = nums => nums.reduce((a, b) => Math.max(a, b));
+
+// Read the CSV (a file or plain text)
+function load(source) {
+  Papa.parse(source, {
+    header: true,
+    skipEmptyLines: "greedy",
+    complete: result => {
+      rows = result.data;
+      columns = result.meta.fields || [];
+      const empty = !rows.length || !columns.length;
+      $("results").hidden = empty;
+      $("message").textContent = empty ? "No data found. Choose a CSV file with column names in the first row." : "";
+      if (empty) return;
+      showSummary();
+      $("column").textContent = "";
+      columns.forEach(col => $("column").add(new Option(col, col)));
+      drawChart();
+    },
+    error: () => { $("message").textContent = "Could not read this file. Try another CSV."; }
+  });
+}
+
+// Add one row to the summary table
+function addRow(cells, tag) {
+  const tr = $("table").insertRow();
+  cells.forEach(text => {
+    const cell = document.createElement(tag);
+    cell.textContent = text;
+    tr.appendChild(cell);
+  });
+}
+
+// Show row count, missing values, min, max and average
+function showSummary() {
+  $("counts").textContent = `${rows.length} rows and ${columns.length} columns`;
+  $("table").textContent = "";
+  addRow(["Column", "Missing", "Min", "Max", "Average"], "th");
+  columns.forEach(col => {
+    const vals = valuesOf(col);
+    let min = "-", max = "-", avg = "-";
+    if (isNumeric(vals)) {
+      const nums = vals.map(Number);
+      min = smallest(nums);
+      max = largest(nums);
+      avg = (nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(2);
+    }
+    addRow([col, rows.length - vals.length, min, max, avg], "td");
+  });
+}
+
+// Draw a bar chart for the chosen column
+function drawChart() {
+  const vals = valuesOf($("column").value);
+  let labels, counts;
+
+  if (isNumeric(vals) && new Set(vals).size > 10) {
+    // Many different numbers: group them into 8 ranges
+    const nums = vals.map(Number);
+    const min = smallest(nums);
+    const size = (largest(nums) - min) / 8 || 1;
+    counts = Array(8).fill(0);
+    nums.forEach(n => counts[Math.min(7, Math.floor((n - min) / size))]++);
+    labels = counts.map((_, i) => `${+(min + i * size).toFixed(1)} to ${+(min + (i + 1) * size).toFixed(1)}`);
+  } else {
+    // Otherwise: count each value and keep the top 10
+    const tally = new Map();
+    vals.forEach(v => tally.set(v, (tally.get(v) || 0) + 1));
+    const top = [...tally].sort((a, b) => b[1] - a[1]).slice(0, 10);
+    labels = top.map(t => t[0]);
+    counts = top.map(t => t[1]);
+  }
+
+  const css = getComputedStyle(document.documentElement);
+  const color = name => css.getPropertyValue(name).trim();
+  Chart.defaults.color = color("--muted");
+  Chart.defaults.borderColor = color("--line");
+
+  if (chart) chart.destroy();
+  chart = new Chart($("chart"), {
+    type: "bar",
+    data: { labels, datasets: [{ label: "Count", data: counts, backgroundColor: color("--accent") }] },
+    options: {
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+    }
+  });
+}
+
+// Small example data for testing
+const sample = `name,city,age,salary
+Asha,Pune,23,32000
+Ravi,Delhi,25,41000
+Meena,Pune,,38000
+John,Chennai,29,52000
+Sara,Delhi,24,
+Imran,Pune,27,47000`;
+
+// What happens when you click or choose something
+$("file").addEventListener("change", e => { if (e.target.files[0]) load(e.target.files[0]); });
+$("sample").addEventListener("click", () => load(sample));
+$("column").addEventListener("change", drawChart);
+</script>
+</body>
+</html>
