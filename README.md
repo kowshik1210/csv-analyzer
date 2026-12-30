@@ -22,5 +22,4 @@ Chart.js, GitHub Pages
 ## Next improvements
 - Find duplicate rows
 - Add a pie chart
-- Download the summary
-- 
+- Download the summary.
